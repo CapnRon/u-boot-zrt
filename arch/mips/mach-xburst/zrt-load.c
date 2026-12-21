@@ -12,6 +12,7 @@
 #include <mapmem.h>
 #include <vsprintf.h>
 #include <asm/unaligned.h>
+#include <u-boot/crc.h>
 #include <linux/lzo.h>
 #include <linux/sizes.h>
 #include <mach/lzma.h>
@@ -179,13 +180,64 @@ bool zrt_kernel_is_jzlzma(const struct legacy_img_hdr *hdr)
 	       get_unaligned_le32(hdr + 1) != LZ4F_MAGIC;
 }
 
+/*
+ * The exposure seed log zrt-seed keeps in the tag's last 32K block: 32-byte
+ * records (magic 'ZEED', seq, it, again, tgain, rgain, bgain, crc32 of the
+ * first 28 bytes), appended until the first blank one.  Hand the newest valid
+ * record to the kernel, so that init needs no flash driver before the ISP.
+ */
+#define ZRT_SEED_OFFS	(CONFIG_XBURST_ZRT_TAG_OFFSET + 0x58000)
+#define ZRT_SEED_LEN	0x8000
+#define ZRT_SEED_MAGIC	0x5a454544
+
+struct zrt_seed {
+	u32 magic, seq, it, again, tgain, rgain, bgain, crc;
+};
+
+static bool zrt_seed_ok(const struct zrt_seed *r)
+{
+	return r->magic == ZRT_SEED_MAGIC &&
+	       crc32(0, (const void *)r, 28) == r->crc &&
+	       r->it >= 1 && r->it <= 0xffff && r->again >= 1 &&
+	       r->again <= 0xffff && r->tgain >= 0x10000 &&
+	       r->tgain <= 0x2000000 && r->rgain >= 0x100 &&
+	       r->rgain <= 0x3fff && r->bgain >= 0x100 && r->bgain <= 0x3fff;
+}
+
+static int zrt_seed_args(char *args)
+{
+	struct zrt_seed chunk[32], best;
+	bool have = false;
+	u32 offs, i;
+
+	for (offs = 0; offs < ZRT_SEED_LEN; offs += sizeof(chunk)) {
+		if (zrt_flash_read(ZRT_SEED_OFFS + offs, sizeof(chunk), chunk))
+			break;
+		for (i = 0; i < ARRAY_SIZE(chunk); i++) {
+			if (chunk[i].magic == 0xffffffff &&
+			    chunk[i].crc == 0xffffffff)
+				goto done;
+			if (zrt_seed_ok(&chunk[i]) &&
+			    (!have || (s32)(chunk[i].seq - best.seq) > 0)) {
+				best = chunk[i];
+				have = true;
+			}
+		}
+	}
+done:
+	if (!have)
+		return sprintf(args, " zrt_seed=none");
+	return sprintf(args, " zrt_seed=%u:%u:%u:%u:%u", best.it, best.again,
+		       best.tgain, best.rgain, best.bgain);
+}
+
 char *zrt_bootargs(const struct zrt_tag *tag, int slot, size_t packed,
 		   size_t unpacked)
 {
 	char *args;
 	int len;
 
-	args = malloc(strlen(tag->cmdline) + strlen(tag->env) + 224);
+	args = malloc(strlen(tag->cmdline) + strlen(tag->env) + 288);
 	if (!args)
 		return NULL;
 
@@ -206,6 +258,7 @@ char *zrt_bootargs(const struct zrt_tag *tag, int slot, size_t packed,
 		len += sprintf(args + len, " zrt_sensor_us=%u", tag->sensor_us);
 	else if (zrt_sensor_fail)
 		len += sprintf(args + len, " zrt_sensor_fail=%d", zrt_sensor_fail);
+	len += zrt_seed_args(args + len);
 	len += sprintf(args + len, " zrt_cd=%d tx_isp_t23.fast_start=1", zrt_cd_level());
 
 	return args;
