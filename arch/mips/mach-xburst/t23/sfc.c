@@ -31,6 +31,22 @@
 #include <vsprintf.h>
 #include <mach/t23.h>
 #include <mach/t23-sfc.h>
+#include <cpu_func.h>
+
+/*
+ * SFC built-in DMA (the Linux jz_sfc NOR driver uses it on T23 with
+ * CONFIG_SFC_DMA): GLB.OP_MODE = 1 and SFC_MEM_ADDR = the physical
+ * destination; the controller then writes the read data to memory itself
+ * and raises END.  The PIO loop is bound by the CPU (~14.5 MB/s at 80 MHz
+ * quad); DMA is bound by the bus (80 MHz x 4 bit = 40 MB/s).
+ */
+#ifndef GLB_OP_MODE
+#define GLB_OP_MODE		BIT(6)
+#endif
+#ifndef SFC_MEM_ADDR
+#define SFC_MEM_ADDR		(0x0060)
+#endif
+#define SFC_DMA_MIN_LEN		4096
 
 /*
  * SSI cgu entry from the vendor cgu_clk_sel[] table (clk.c):
@@ -254,6 +270,7 @@ static int sfc_xfer(unsigned int cmd, unsigned int addr,
 {
 	unsigned int tmp;
 	unsigned int glb;
+	int dma;
 
 	t23_spl_sfc_clk_init();
 
@@ -268,11 +285,23 @@ static int sfc_xfer(unsigned int cmd, unsigned int addr,
 	jz_sfc_writel(FLUSH, SFC_TRIG);
 	jz_sfc_writel(CLR_END | CLR_TREQ | CLR_RREQ, SFC_SCR);
 
+	dma = !write && len >= SFC_DMA_MIN_LEN && data &&
+	      !((unsigned long)data & 3);
+
 	glb = jz_sfc_readl(SFC_GLB);
-	glb &= ~(PHASE_NUM_MSK | GLB_TRAN_DIR);
+	glb &= ~(PHASE_NUM_MSK | GLB_TRAN_DIR | GLB_OP_MODE);
 	glb |= 1 << PHASE_NUM_OFFSET;
 	if (write)
 		glb |= GLB_TRAN_DIR;
+	if (dma) {
+		/* no dirty line may be written back over the DMA data later */
+		flush_dcache_range((unsigned long)data,
+				   (unsigned long)data + len);
+		jz_sfc_writel((unsigned long)data & 0x1fffffff, SFC_MEM_ADDR);
+		glb |= GLB_OP_MODE;
+	} else {
+		jz_sfc_writel(0, SFC_MEM_ADDR);
+	}
 	jz_sfc_writel(glb, SFC_GLB);
 
 	jz_sfc_writel(len, SFC_TRAN_LEN);
@@ -286,7 +315,23 @@ static int sfc_xfer(unsigned int cmd, unsigned int addr,
 	jz_sfc_writel(0, SFC_DEV_ADDR_PLUS(0));
 	jz_sfc_writel(START, SFC_TRIG);
 
-	if (write && len) {
+	if (dma) {
+		/* 2.5 MB at 40 MB/s is ~65 ms; the bound only stops a hang */
+		unsigned int timeout = 0x4000000;
+
+		while (!(jz_sfc_readl(SFC_SR) & SFC_SR_END)) {
+			if (!timeout--) {
+				jz_sfc_writel(STOP, SFC_TRIG);
+				jz_sfc_writel(glb & ~GLB_OP_MODE, SFC_GLB);
+				return -EIO;
+			}
+		}
+		jz_sfc_writel(CLR_END, SFC_SCR);
+		jz_sfc_writel(glb & ~GLB_OP_MODE, SFC_GLB);
+		invalidate_dcache_range((unsigned long)data,
+					(unsigned long)data + len);
+		return 0;
+	} else if (write && len) {
 		if (sfc_write_data(data, (len + 3) / 4))
 			return -EIO;
 	} else if (!write && len) {
