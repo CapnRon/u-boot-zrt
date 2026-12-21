@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * Binman image description for the Ingenic ISVP-T41 SFC-NOR boot.
+ *
+ * Mirrors the T40 SFC-NOR binman layout - T41 is the XBurst2 sibling of
+ * T40 and uses the same vendor `0x03040506 / 0x55aa5502 / 0x000000aa`
+ * SFC-NOR boot header at flash offset 0, with LZMA U-Boot at 0x10000
+ * (the DM-in-SPL SPL is ~62 KiB, past the old 0x8000 ceiling).
+ *
+ * The SPL header is a plain CRC + SPL_LENGTH header (no INGE block).
+ * Earlier T41 builds carried an `ingenic,inge-descriptors` table to
+ * program PLLs/CPCCR/SFC before SPL entry; with DM-in-SPL the SPL sets
+ * its own clocks in board_init_f before any clock-dependent work, so
+ * the INGE pre-programming is redundant. HW-verified 2026-05-28: T41NQ
+ * cold-boots cleanly to U-Boot without it (the only difference is a
+ * single pre-clk 0x00 byte on the UART before the SPL's clk driver
+ * runs). See the etype for the dormant opt-in property.
+ *
+ * 'make' produces:
+ *   u-boot-spl-t41.bin       : SPL with the finalized SFC-NOR boot
+ *                              header.
+ *   u-boot-with-spl-lzma.bin : headered SPL at offset 0 + LZMA U-Boot
+ *                              at 0x10000 - flash at offset 0 of NOR.
+ */
+
+/ {
+	binman: binman {
+		multiple-images;
+	};
+};
+
+&binman {
+#if defined(CONFIG_SPL_MMC)
+	/*
+	 * MSC/SD-card boot image (isvp_t41*_msc0). The SPL carries the
+	 * mask-ROM "MSPL" magic (arch/mips/mach-xburst/start.S, gated on
+	 * SPL_MMC) at offset 0, so it is used as a plain blob - the MSPL
+	 * header needs no CRC/length finalization (the mask ROM defaults the
+	 * load size). The ROM reads the SPL from SD sector 34 (0x4400); the
+	 * SPL then loads U-Boot from SYS_MMCSD_RAW_MODE_U_BOOT_SECTOR
+	 * (0x100 = byte 0x20000). Write u-boot-with-spl-mmc-lzma.bin to the SD
+	 * starting at sector 0.
+	 */
+	mmc {
+		filename = "u-boot-with-spl-mmc-lzma.bin";
+		pad-byte = <0x00>;
+
+		spl {
+			type = "blob";
+			offset = <0x4400>;
+			filename = "spl/u-boot-spl.bin";
+		};
+
+		u-boot {
+			type = "blob";
+			offset = <0x20000>;
+			filename = "u-boot-lzma.img";
+		};
+	};
+#else
+	u-boot-spl-t41 {
+		filename = "u-boot-spl-t41.bin";
+
+		ingenic-t31-spl {
+			filename = "spl/u-boot-spl.bin";
+		};
+	};
+
+	flash {
+		filename = "u-boot-with-spl-lzma.bin";
+		pad-byte = <0xff>;
+
+		spl {
+			type = "blob";
+			offset = <0x0>;
+			filename = "u-boot-spl-t41.bin";
+		};
+
+		u-boot {
+			type = "blob";
+			offset = <0x14000>;
+			filename = "u-boot-lzma.img";
+		};
+	};
+#endif
+};
+
+/*
+ * SPL phase tags: bootph is U-Boot build-phase control (which nodes
+ * survive fdtgrep into the SPL DTB), not hardware - so it lives in the
+ * U-Boot overlay beside binman, keeping t41-isvp.dtsi a clean hardware
+ * description (mirrors the XBurst1 SoCs).
+ */
+&ddr { bootph-all; };
+&cgu { bootph-all; };
+&pinctrl { bootph-all; };
+&gpa { bootph-all; };
+&gpb { bootph-all; };
+&gpc { bootph-all; };
+&gpd { bootph-all; };
+&gpe { bootph-all; };
+&pins_uart1 { bootph-all; };
+&pins_sfc { bootph-all; };
+&pins_mmc0 { bootph-all; };
+&uart1 { bootph-all; };
+&sfc {
+	bootph-all;
+	flash@0 { bootph-all; };
+};
+&msc0 { bootph-all; };

@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * Ingenic ISVP-T31 shared board body (SFC-NOR, USB host).
+ *
+ * The per-SKU leaf .dts files (t31x-isvp.dts, t31n-isvp.dts,
+ * t31l-isvp.dts, t31a-isvp.dts) include this and supply the DDR node's
+ * per-SKU "ingenic,sdram-params" array, consumed by the shared Innophy
+ * DDR driver (ddr_t31.c). The matching <leaf>-u-boot.dtsi pulls in
+ * t31-isvp-uboot-common.dtsi (binman image + SPL bootph).
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include "t31.dtsi"
+
+/ {
+	compatible = "ingenic,isvp-t31", "ingenic,t31";
+	model = "Ingenic ISVP-T31 (SFC NOR)";
+
+	aliases {
+		serial1 = &uart1;
+	};
+
+	chosen {
+		stdout-path = "serial1:115200n8";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		/* Placeholder; the DDR driver reports the real per-SKU size. */
+		reg = <0x0 0x08000000>;
+	};
+};
+
+&uart1 {
+	status = "okay";
+};
+
+&sfc {
+	status = "okay";
+
+	flash@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <25000000>;
+	};
+};
+
+&msc0 {
+	status = "okay";
+	bus-width = <4>;
+	broken-cd;	/* no card-detect line wired on the ISVP board */
+};
+
+&gmac {
+	status = "okay";
+	phy-handle = <&gmac_phy>;
+
+	mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* IP101G; boards with another reset pin override this node. */
+		gmac_phy: ethernet-phy@0 {
+			reg = <0>;
+			reset-gpios = <&gpb 28 GPIO_ACTIVE_LOW>;
+			reset-assert-us = <50000>;
+			reset-deassert-us = <10000>;
+		};
+	};
+};
+
+&otg {
+	status = "okay";
+};
+
+&aic {
+	status = "okay";
+};
+
+&codec {
+	status = "okay";
+	/* Speaker-amp enable: SDK default PB31, active-high. Override
+	 * here per board if the amp is on a different pin/polarity. */
+	ingenic,spk-gpio = <&gpb 31 GPIO_ACTIVE_HIGH>;
+};
+
+&sound {
+	status = "okay";
+};

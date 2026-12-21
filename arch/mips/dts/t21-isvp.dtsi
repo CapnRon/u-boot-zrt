@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * Ingenic ISVP-T21 shared board body (SFC-NOR, USB host).
+ *
+ * The per-SKU leaf .dts files (t21n-isvp.dts, t21hp-isvp.dts) include
+ * this and supply the DDR node's per-SKU "ingenic,sdram-params"
+ * array, consumed by the shared Innophy DDR driver (ddr_t31.c). The
+ * matching <leaf>-u-boot.dtsi pulls in t21-isvp-uboot-common.dtsi
+ * (binman image + SPL bootph).
+ */
+
+#include <dt-bindings/gpio/gpio.h>
+#include "t21.dtsi"
+
+/ {
+	compatible = "ingenic,isvp-t21", "ingenic,t21";
+	model = "Ingenic ISVP-T21 (SFC NOR)";
+
+	aliases {
+		serial1 = &uart1;
+	};
+
+	chosen {
+		stdout-path = "serial1:115200n8";
+	};
+
+	memory@0 {
+		device_type = "memory";
+		reg = <0x0 0x04000000>;	/* 64 MB DDR2 (T21N) */
+	};
+};
+
+&uart1 {
+	status = "okay";
+};
+
+&sfc {
+	status = "okay";
+
+	flash@0 {
+		compatible = "jedec,spi-nor";
+		reg = <0>;
+		spi-max-frequency = <25000000>;
+	};
+};
+
+&msc0 {
+	status = "okay";
+	bus-width = <4>;
+	broken-cd;	/* no card-detect line wired on the ISVP board */
+};
+
+&gmac {
+	/* T21 embedded ePHY: no external PHY chip, no reset GPIO. */
+	status = "okay";
+};
+
+&otg {
+	status = "okay";
+};
+
+&aic {
+	status = "okay";
+};
+
+&codec {
+	status = "okay";
+	/* Speaker-amp enable: SDK default PB31, active-high. Override
+	 * here per board if the amp is on a different pin/polarity. */
+	ingenic,spk-gpio = <&gpb 31 GPIO_ACTIVE_HIGH>;
+};
+
+&sound {
+	status = "okay";
+};

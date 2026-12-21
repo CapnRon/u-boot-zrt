@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * Binman image description for the Ingenic ISVP-T40XP SFC-NOR boot
+ * (e.g. Wyze V3 Pro: T40XP DDR3 256 MiB on SPI-NOR). Identical NOR
+ * layout to t40n-isvp-u-boot.dtsi - the vendor 0x55aa5502 SFC-NOR boot
+ * header at flash offset 0, LZMA U-Boot at 0x10000. The only
+ * T40XP-specific difference (DDR3 vs T40N's DDR2) lives in the DDR node
+ * compatible in the leaf .dts, not here.
+ *
+ * 'make' produces u-boot-with-spl-lzma.bin: headered SPL at offset 0 +
+ * LZMA U-Boot at 0x10000 - flash at offset 0.
+ *
+ * min-spl-length 0x16000 stamps the SPL header length up to BSS_MAX so
+ * the bootrom cache-locks enough SRAM to back BSS during board_init_f
+ * (the SPL file ends well before SPL_BSS_START_ADDR 0x80014000).
+ */
+
+#include "t40-isvp-uboot-common.dtsi"
+
+/ {
+	binman: binman {
+		multiple-images;
+	};
+};
+
+&binman {
+#if defined(CONFIG_SPL_MMC)
+	/*
+	 * MSC/SD-card boot image (isvp_t40xp_nor_msc0). Plain SPL blob with
+	 * the mask-ROM "MSPL" magic from start.S; the ROM defaults the SD
+	 * load to 0x19000, which covers BSS. SPL at SD sector 34 (0x4400);
+	 * U-Boot from SYS_MMCSD_RAW_MODE_U_BOOT_SECTOR (0x100 = byte 0x20000).
+	 */
+	mmc {
+		filename = "u-boot-with-spl-mmc-lzma.bin";
+		pad-byte = <0x00>;
+
+		spl {
+			type = "blob";
+			offset = <0x4400>;
+			filename = "spl/u-boot-spl.bin";
+		};
+
+		u-boot {
+			type = "blob";
+			offset = <0x20000>;
+			filename = "u-boot-lzma.img";
+		};
+	};
+#else
+	u-boot-spl-t40xp-nor {
+		filename = "u-boot-spl-t40xp-nor.bin";
+
+		ingenic-t31-spl {
+			filename = "spl/u-boot-spl.bin";
+			ingenic,min-spl-length = <0x16000>;
+		};
+	};
+
+	flash {
+		filename = "u-boot-with-spl-lzma.bin";
+		pad-byte = <0xff>;
+
+		spl {
+			type = "blob";
+			offset = <0x0>;
+			filename = "u-boot-spl-t40xp-nor.bin";
+		};
+
+		u-boot {
+			type = "blob";
+			offset = <0x14000>;
+			filename = "u-boot-lzma.img";
+		};
+	};
+#endif
+};
+
+#if defined(CONFIG_SPL_MMC)
+/ {
+	model = "Ingenic ISVP-T40XP (MMC0)";
+};
+#endif
+
+/*
+ * The SFC-NOR flash@0 is an SPL node on the NOR boards, so tag it here
+ * (not in t40-isvp-uboot-common.dtsi - the NAND t40xp flash@0 is not an
+ * SPL node). Relocated from t40-isvp-nor.dtsi.
+ */
+&sfc {
+	flash@0 { bootph-all; };
+};

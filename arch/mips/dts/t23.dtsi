@@ -1,0 +1,436 @@
+// SPDX-License-Identifier: GPL-2.0+
+
+#include <dt-bindings/clock/ingenic,t23-cgu.h>
+
+/ {
+	#address-cells = <1>;
+	#size-cells = <1>;
+	compatible = "ingenic,t23";
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cpu0: cpu@0 {
+			device_type = "cpu";
+			compatible = "ingenic,xburst", "mips,mips32r2";
+			reg = <0>;
+		};
+	};
+
+	cpuintc: interrupt-controller {
+		#address-cells = <0>;
+		#interrupt-cells = <1>;
+		interrupt-controller;
+		compatible = "mti,cpu-interrupt-controller";
+	};
+
+	exclk: exclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <24000000>;
+	};
+
+	rtclk: rtclk {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <32768>;
+	};
+
+	/*
+	 * CGU (Clock/Power Manager). Same XBurst1 model as T31 minus the
+	 * VPLL; the SPL programs the PLLs and the CPU/DDR/bus dividers,
+	 * this driver runs in U-Boot proper and recalculates PLL rates and
+	 * provides rate/gate control for the leaf clocks (SFC, MMC, GMAC).
+	 * Binding (ingenic,t23-cgu) mirrors the Linux convention; the
+	 * driver accesses the CPM block via KSEG1.
+	 */
+	cgu: clock-controller@10000000 {
+		compatible = "ingenic,t23-cgu", "simple-mfd";
+		reg = <0x10000000 0x1000>;
+		#clock-cells = <1>;
+		clocks = <&exclk>, <&rtclk>;
+		clock-names = "ext", "rtc";
+		bootph-pre-ram;
+		/*
+		 * Pin the kernel-consumed leaf muxes to the vendor
+		 * RUNTIME contract, measured on silicon (bench T23DL,
+		 * legacy loader + stock kernel): the vendor loader
+		 * parks ISP/CIM at MPLL but with mismatching parked
+		 * dividers, so the kernel's own re-parenting to sclka
+		 * (tx-isp clk_name=sclka; sclka 1188 divides 27 MHz
+		 * sensor MCLKs exactly) always lands. The kernel's
+		 * cgu_set_parent silently drops parent-only changes,
+		 * so pin ISP/CIM to SCLKA (what the kernel requests)
+		 * and VPU/MAC to MPLL (where both loaders' kernels
+		 * really end up: VPU true MPLL/2 = 600). Parents
+		 * only, no rates.
+		 */
+		assigned-clocks = <&cgu T23_CLK_VPU>,
+				  <&cgu T23_CLK_ISP>,
+				  <&cgu T23_CLK_CIM>,
+				  <&cgu T23_CLK_GMAC>;
+		assigned-clock-parents = <&cgu T23_CLK_MPLL>,
+					 <&cgu T23_CLK_SCLKA>,
+					 <&cgu T23_CLK_SCLKA>,
+					 <&cgu T23_CLK_MPLL>;
+	};
+
+	/*
+	 * DDR2 controller + Innophy PHY - the same legacy XBurst1 IP as T31,
+	 * so the shared drivers/ram/ingenic/ddr_t31.c driver binds under one
+	 * compatible; the leaf .dts supplies the per-SKU "ingenic,sdram-params"
+	 * u32 array (see t31.dtsi for the field order). bootph-all is added by
+	 * the leaf's shared U-Boot overlay so the node survives into the SPL
+	 * devicetree.
+	 */
+	ddr: memory-controller@134f0000 {
+		compatible = "ingenic,t31-ddr-innophy";
+		reg = <0x134f0000 0x1000>;
+	};
+
+	/*
+	 * TCU (timer/counter unit) container; U-Boot only needs the
+	 * watchdog (for sysreset). The generic jz4760-tcu / jz4780-
+	 * watchdog fallbacks bind on T23 (same IP as T31). The watchdog
+	 * self-clocks from the 32 kHz RTC.
+	 */
+	tcu: timer@10002000 {
+		compatible = "ingenic,t23-tcu", "ingenic,jz4760-tcu",
+			     "simple-mfd";
+		reg = <0x10002000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges = <0x0 0x10002000 0x1000>;
+
+		clocks = <&cgu T23_CLK_RTCLK>,
+			 <&cgu T23_CLK_EXCLK>,
+			 <&cgu T23_CLK_PCLK>,
+			 <&cgu T23_CLK_TCU>;
+		clock-names = "rtc", "ext", "pclk", "tcu";
+
+		watchdog: watchdog@0 {
+			compatible = "ingenic,t23-watchdog",
+				     "ingenic,jz4780-watchdog";
+			reg = <0x0 0x10>;
+		};
+
+		/*
+		 * Four channels. The driver takes its clocks from the
+		 * TCU node: U-Boot has no TCU clock provider for the
+		 * per-channel "timerN" clocks of the Linux binding.
+		 */
+		pwm: pwm@40 {
+			compatible = "ingenic,t23-pwm", "ingenic,jz4740-pwm";
+			reg = <0x40 0x80>;
+			#pwm-cells = <3>;
+			status = "disabled";
+		};
+	};
+
+	uart0: serial@10030000 {
+		compatible = "ingenic,jz4780-uart";
+		reg = <0x10030000 0x100>;
+		reg-shift = <2>;
+		clock-frequency = <24000000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pins_uart0>;
+		status = "disabled";
+	};
+
+	/*
+	 * Zeratul fast start: the image sensor's clock and the RISC-V core
+	 * that runs the sensor firmware while Linux boots. U-Boot only; a
+	 * board adds the sensor's pins and the light sensor.
+	 */
+	zeratul: fast-start@12220000 {
+		compatible = "ingenic,t23-zeratul";
+		reg = <0x12220000 0x100>;
+		clocks = <&cgu T23_CLK_CIM>, <&cgu T23_CLK_RISCV>;
+		clock-names = "mclk", "core";
+		assigned-clocks = <&cgu T23_CLK_CIM>;
+		assigned-clock-parents = <&cgu T23_CLK_MPLL>;
+		ingenic,cpm = <&cgu>;
+		status = "disabled";
+	};
+
+	i2c0: i2c@10050000 {
+		compatible = "ingenic,t23-i2c", "ingenic,x1000-i2c";
+		reg = <0x10050000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		clocks = <&cgu T23_CLK_SMB0>;
+		clock-frequency = <400000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pins_i2c0>;
+		status = "disabled";
+	};
+
+	i2c1: i2c@10051000 {
+		compatible = "ingenic,t23-i2c", "ingenic,x1000-i2c";
+		reg = <0x10051000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		clocks = <&cgu T23_CLK_SMB1>;
+		clock-frequency = <400000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pins_i2c1>;
+		status = "disabled";
+	};
+
+	uart1: serial@10031000 {
+		compatible = "ingenic,jz4780-uart";
+		reg = <0x10031000 0x100>;
+		reg-shift = <2>;
+		clock-frequency = <24000000>;
+		status = "disabled";
+	};
+
+	uart2: serial@10032000 {
+		compatible = "ingenic,jz4780-uart";
+		reg = <0x10032000 0x100>;
+		reg-shift = <2>;
+		clock-frequency = <24000000>;
+		status = "disabled";
+	};
+
+	adc: adc@10070000 {
+		compatible = "ingenic,t23-adc";
+		reg = <0x10070000 0x30>;
+		#io-channel-cells = <1>;
+		clocks = <&cgu T23_CLK_SADC>;
+		clock-names = "adc";
+		status = "disabled";
+	};
+
+	/*
+	 * SFC SPI-NOR controller - identical IP to T31; the in-tree
+	 * ingenic_sfc driver matches "ingenic,t31-sfc" (kept as the
+	 * compatible here since that is the only match string; the
+	 * block and register map are the same on T23).
+	 */
+	sfc: spi@13440000 {
+		compatible = "ingenic,t31-sfc";
+		reg = <0x13440000 0x10000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		clocks = <&cgu T23_CLK_SFC>;
+		spi-max-frequency = <25000000>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pins_sfc>;
+		status = "disabled";
+	};
+
+	/*
+	 * Hardware LZMA decompressor. It sits in the IVDC block's address
+	 * range, runs from the VPU and IVDC clocks, and the IVDC has to
+	 * release it.
+	 */
+	lzma: decompressor@132f0000 {
+		compatible = "ingenic,t23-lzma";
+		reg = <0x132f0000 0x1000>, <0x13200000 0x100>;
+		reg-names = "lzma", "ivdc";
+		clocks = <&cgu T23_CLK_VPU>, <&cgu T23_CLK_IVDC>;
+		/*
+		 * The engine runs from the VPU clock, at the rate the vendor
+		 * loaders give it; it does not work at the divider's reset
+		 * value.
+		 */
+		assigned-clocks = <&cgu T23_CLK_VPU>;
+		assigned-clock-rates = <400000000>;
+	};
+
+	msc0: mmc@13450000 {
+		compatible = "ingenic,t31-mmc";
+		reg = <0x13450000 0x1000>;
+		clocks = <&cgu T23_CLK_MSC0>;
+		clock-names = "mmc";
+		cap-sd-highspeed;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pins_mmc0>;
+		status = "disabled";
+	};
+
+	/*
+	 * Pin controller + GPIO. Same XBurst1 engine as T31 (PA..PD,
+	 * 0x1000 stride); the ingenic,t23-pinctrl/-gpio compatibles are
+	 * handled by the shared pinctrl-ingenic driver.
+	 */
+	pinctrl: pinctrl@10010000 {
+		compatible = "ingenic,t23-pinctrl";
+		reg = <0x10010000 0x1000>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		gpa: gpio@0 {
+			compatible = "ingenic,t23-gpio";
+			reg = <0>;
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
+		gpb: gpio@1 {
+			compatible = "ingenic,t23-gpio";
+			reg = <1>;
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
+		gpc: gpio@2 {
+			compatible = "ingenic,t23-gpio";
+			reg = <2>;
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
+		gpd: gpio@3 {
+			compatible = "ingenic,t23-gpio";
+			reg = <3>;
+			gpio-controller;
+			#gpio-cells = <2>;
+		};
+
+		pins_uart0: uart0 {
+			function = "uart0";
+			groups = "uart0-data";
+		};
+
+		pins_uart1: uart1 {
+			function = "uart1";
+			groups = "uart1-data";
+		};
+
+		pins_cim_mclk: cim-mclk {
+			function = "cim";
+			groups = "cim-mclk";
+		};
+
+		pins_cim_dvp: cim-dvp {
+			function = "cim";
+			groups = "cim-dvp";
+		};
+
+		pins_i2c0: i2c0 {
+			function = "i2c0";
+			groups = "i2c0-data";
+		};
+
+		pins_i2c1: i2c1 {
+			function = "i2c1";
+			groups = "i2c1-data-a";
+		};
+
+		pins_sfc: sfc {
+			function = "sfc";
+			groups = "sfc-data";
+		};
+
+		pins_sfc_quad: sfc-quad {
+			function = "sfc";
+			groups = "sfc-quad-b";
+		};
+
+		pins_mmc0: mmc0 {
+			function = "mmc0";
+			groups = "mmc0-1bit", "mmc0-4bit";
+		};
+
+		pins_mac: mac {
+			function = "mac";
+			groups = "mac-rmii";
+		};
+
+		pins_pwm0: pwm0 {
+			function = "pwm0";
+			groups = "pwm0";
+		};
+
+		pins_pwm1: pwm1 {
+			function = "pwm1";
+			groups = "pwm1";
+		};
+
+		pins_pwm2: pwm2 {
+			function = "pwm2";
+			groups = "pwm2";
+		};
+
+		pins_pwm3: pwm3 {
+			function = "pwm3";
+			groups = "pwm3";
+		};
+	};
+
+	/*
+	 * GMAC: Synopsys DesignWare MAC. ingenic,mode-reg is the CPM
+	 * GMAC-PHY-control register (CPM + 0xe8). Same glue as T31.
+	 */
+	gmac: ethernet@134b0000 {
+		compatible = "ingenic,t23-gmac";
+		reg = <0x134b0000 0x2000>;
+		phy-mode = "rmii";
+		max-speed = <100>;
+		clocks = <&cgu T23_CLK_GMAC>;
+		ingenic,mode-reg = <0x100000e8>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&pins_mac>;
+		status = "disabled";
+	};
+
+	/*
+	 * DWC2 USB OTG. Production default dr_mode = "host": the dwc2
+	 * host data-path fixes (FORCEHOSTMODE, GOTGCTL VBUS override,
+	 * unconditional port power) all gate on dr_mode=="host", so
+	 * USB host + USB-NIC need it. The DFU/flash loader uses a
+	 * separate DT (t23-isvp-dfu) that overrides this to
+	 * "peripheral" for the dwc2_udc_otg gadget (one DM bind per
+	 * node; host and gadget cannot share a node - dual-role is a
+	 * deliberate per-build DT choice).
+	 */
+	otg: usb@13500000 {
+		compatible = "snps,dwc2";
+		reg = <0x13500000 0x40000>;
+		dr_mode = "host";
+		clocks = <&cgu T23_CLK_OTG>;
+		g-rx-fifo-size = <512>;
+		g-np-tx-fifo-size = <16>;
+		g-tx-fifo-size = <256 256 16 16 16>;
+		status = "disabled";
+	};
+
+	/*
+	 * Audio: AIC (I2S) controller + on-chip codec. PIO playback driven
+	 * by U-Boot's `sound` command. Speaker-amp enable GPIO is per-board
+	 * (set in the board .dts via ingenic,spk-gpio; SDK default PB31
+	 * active-high). Compatible split: T20 -> A-block codec; T31/C100/T23
+	 * -> B-block codec (jz_t10_codec handles both via driver_data).
+	 */
+	aic: audio-controller@10020000 {
+		compatible = "ingenic,t23-aic";
+		clocks = <&cgu T23_CLK_MPLL>;
+		clock-names = "mpll";
+		reg = <0x10020000 0x100>;
+		#sound-dai-cells = <0>;
+		status = "disabled";
+	};
+
+	codec: audio-codec@10021000 {
+		compatible = "ingenic,t23-codec";
+		reg = <0x10021000 0x140>;
+		#sound-dai-cells = <0>;
+		status = "disabled";
+	};
+
+	sound: sound {
+		compatible = "ingenic,t23-sound";
+		status = "disabled";
+
+		cpu {
+			sound-dai = <&aic>;
+		};
+
+		codec {
+			sound-dai = <&codec>;
+		};
+	};
+};

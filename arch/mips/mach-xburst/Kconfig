@@ -1,0 +1,505 @@
+menu "Ingenic XBurst T-series platforms"
+	depends on ARCH_XBURST
+
+#
+# XBurst1 T-series boots a TPL chain on every SoC: a tiny cache-as-RAM
+# stage brings up PLL + DRAM, then chain-loads a DRAM-resident SPL that
+# carries the full DM SFC/MMC framework. Two independent hardware limits
+# force the split:
+#
+#   NOR load cap (0x6800 = 26 KiB) - T10/T20/T21/T30 (gen-1/1.5 ROM)
+#     load only the first 0x6800 bytes of the NOR boot image, too small
+#     for the DM SFC + spi-nor framework (~29 KiB on its own).
+#
+#   SD-card cache-as-RAM - the SD ROM on every XBurst1 SoC (incl. the
+#     NOR-uncapped T23/T31) runs the first stage inside a small cache-
+#     lock window, far too small for the full DM+MMC SPL. So MSC boot
+#     needs the TPL even where the NOR ROM alone would not.
+#
+# The ROM loads the headered TPL over a minimal 0x03 NOR read or a bare-
+# metal SD read; the full framework then lives in the DRAM-resident SPL.
+#
+# Either way the only per-SoC difference is DDR: the Innophy PHY
+# (drivers/ram/ingenic/ddr_t31.c; T21/T23/T30/T31) or the Synopsys DWC
+# PHY (ddr_t20.c; T10/T20), with the per-SKU register block supplied as
+# the "ingenic,sdram-params" devicetree array. Everything below the
+# bring-up shim is one shared codebase.
+#
+# This follows established U-Boot patterns: DDR-in-TPL via OF_PLATDATA
+# (Rockchip rk3328) on a MIPS tpl/spl split (MediaTek mt7621). Bindings:
+# doc/device-tree-bindings/memory-controllers/ingenic,t31-ddr-innophy.yaml
+# and ingenic,t20-ddr-dwc.yaml.
+#
+
+config SYS_VENDOR
+	default "ingenic"
+
+config SYS_SOC
+	default "a1" if SOC_A1
+	default "t10" if SOC_T10
+	default "t20" if SOC_T20
+	default "t21" if SOC_T21
+	default "t23" if SOC_T23
+	default "t30" if SOC_T30
+	default "t31" if SOC_T31
+	default "t32" if SOC_T32
+	default "t33" if SOC_T33
+	default "t40" if SOC_T40
+	default "t41" if SOC_T41
+
+choice
+	prompt "Ingenic SoC select"
+	default SOC_T31
+
+config SOC_A1
+	bool "Ingenic A1 (XBurst2)"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select MIPS_L2_CACHE
+	select BINMAN
+	help
+	  Ingenic A1 XBurst2 dual-core camera SoC: 24 MHz EXTAL,
+	  APLL/MPLL/VPLL/EPLL, Innophy DDR3, SFC SPI-flash boot via
+	  on-chip mask ROM. Variants: A1N (DDR3-800 256M 16-bit),
+	  A1NT (DDR3-700), A1X (DDR3-700), A1L (DDR3-800 16-bit),
+	  A1A (DDR3-800 APLL 1200).
+
+config SOC_T10
+	bool "Ingenic T10"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select BINMAN
+	select SUPPORT_TPL
+	help
+	  Ingenic T10 XBurst1 camera SoC: 24 MHz EXTAL, APLL/MPLL/VPLL,
+	  DesignWare (DWC) DDR2 PHY (same family as T20), 64 MB
+	  M14D5121632A, SFC SPI-flash boot via on-chip mask ROM. Same
+	  XBurst1 base as T20; DWC DDR (not Innophy); 4 GPIO banks;
+	  T10N APLL 860 / MPLL 1200 / DDR 400 (MEM_FREQ = MPLL/3).
+
+config SOC_T20
+	bool "Ingenic T20"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select BINMAN
+	select SUPPORT_TPL
+	help
+	  Ingenic T20 XBurst1 camera SoC: 24 MHz EXTAL, APLL/MPLL/VPLL,
+	  DesignWare (DWC) DDR2 PHY, 64 MB M14D5121632A, SFC SPI-flash
+	  boot via on-chip mask ROM. Same XBurst1 base as T31; DWC DDR (not Innophy);
+	  3 GPIO banks; T20N APLL 860 / DDR 500.
+
+config SOC_T21
+	bool "Ingenic T21"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select BINMAN
+	select SUPPORT_TPL
+	help
+	  Ingenic T21 XBurst1 camera SoC: 24 MHz EXTAL, APLL/MPLL/VPLL,
+	  Innophy DDR2 PHY (64 MB M14D5121632A like T23), SFC SPI-flash
+	  boot via on-chip mask ROM. Same XBurst1 base as T31/T23;
+	  differs in clock targets (APLL 864 / DDR 450).
+
+config SOC_T23
+	bool "Ingenic T23"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select BINMAN
+	select SUPPORT_TPL
+	help
+	  Ingenic T23 XBurst1 camera SoC: 24 MHz EXTAL, APLL/MPLL (no
+	  VPLL), Innophy DDR2 PHY, SFC SPI-flash boot via on-chip mask
+	  ROM. Same XBurst1 base as T31; differs in clock targets and
+	  the DDR2 part.
+
+config SOC_T30
+	bool "Ingenic T30"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select BINMAN
+	select SUPPORT_TPL
+	help
+	  Ingenic T30 XBurst1 camera SoC: 24 MHz EXTAL, APLL/MPLL/VPLL,
+	  Innophy DDR2 PHY (64 MB M14D5121632A like T21/T23), SFC SPI-flash
+	  boot via on-chip mask ROM. Same XBurst1 base as T31/T23/T21;
+	  differs in clock targets (APLL 864 / DDR 500).
+
+config SOC_T31
+	bool "Ingenic T31"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select BINMAN
+	select SUPPORT_TPL
+	help
+	  Ingenic T31 XBurst1 camera SoC: 24 MHz EXTAL, APLL/MPLL/VPLL,
+	  Innophy DDR2/DDR3 PHY, SFC SPI-flash boot via on-chip mask ROM.
+	  Boots the shared XBurst1 TPL chain (cache-as-RAM PLL+DDR then a
+	  DRAM-resident SPL): the NOR ROM is uncapped, but the SD-card ROM
+	  runs the first stage in a cache-lock window too small for the
+	  full DM+MMC SPL, so all XBurst1 SoCs need the TPL.
+
+config SOC_T32
+	bool "Ingenic T32"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select BINMAN
+	select SUPPORT_TPL
+	help
+	  Ingenic T32 (vendor PRJ007) XBurst1 "T31-extended" camera SoC:
+	  24 MHz EXTAL, APLL/MPLL/VPLL, Innophy DDR (DDR2/DDR3/LPDDR3),
+	  SFC2 SPI-flash boot via on-chip mask ROM. Forward-ported from
+	  the modern U-Boot 2022.10 vendor branch. Runtime SOCID
+	  0x10032004. (DDR2 M14D5121632A is the first supported part.)
+
+config SOC_T33
+	bool "Ingenic T33"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select BINMAN
+	help
+	  Ingenic T33 (vendor PRJ008) XBurst1 "T31-extended" camera SoC:
+	  24 MHz EXTAL, APLL/MPLL, Innophy DDR (DDR2/DDR3/LPDDR3), SFC
+	  SPI-flash boot via on-chip mask ROM. Forward-ported from the
+	  modern U-Boot 2022.10 vendor branch. Runtime SOCID
+	  0x10033004. (DDR2 M14D5121632A is the first supported part.)
+
+config SOC_T40
+	bool "Ingenic T40"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select MIPS_L2_CACHE
+	select BINMAN
+	help
+	  Ingenic T40 XBurst2 dual-core camera SoC: 24 MHz EXTAL,
+	  APLL/MPLL/EPLL/VPLL, Innophy DDR2/DDR3 PHY, SFC SPI-flash
+	  boot via on-chip mask ROM. Sibling of A1 (XBurst2); single
+	  OTG, Synopsys GMAC, SDHCI-style MSC. Variants: T40 (DDR2
+	  64 MB M14D5121632A default), T40N/T40XP (DDR3).
+
+config SOC_T41
+	bool "Ingenic T41"
+	select SUPPORT_LITTLE_ENDIAN
+	select SUPPORTS_CPU_MIPS32_R1
+	select SUPPORTS_CPU_MIPS32_R2
+	select SYS_CACHE_SHIFT_5
+	select SYS_MIPS_CACHE_INIT_RAM_LOAD
+	select MIPS_L2_CACHE
+	select BINMAN
+	help
+	  Ingenic T41 XBurst2 dual-core camera SoC: 24 MHz EXTAL,
+	  APLL/MPLL/EPLL/VPLL, Innophy DDR3 PHY (16-bit bus on most
+	  variants - different from T40XP 32-bit). Same base addresses
+	  as T40. Single OTG (DWC2), Synopsys GMAC, SDHCI-style MSC,
+	  SFC SPI-flash boot. 13 variants in vendor source. Lab board
+	  uses T41NQ: APLL=1104, MPLL=1400 (DDR=700), DDR3-W631GU6NG
+	  128 MiB 16-bit, MX25L25645G 32 MiB SPI-NOR boot.
+
+endchoice
+
+source "arch/mips/mach-xburst/a1/Kconfig"
+source "arch/mips/mach-xburst/t10/Kconfig"
+source "arch/mips/mach-xburst/t20/Kconfig"
+source "arch/mips/mach-xburst/t21/Kconfig"
+source "arch/mips/mach-xburst/t23/Kconfig"
+source "arch/mips/mach-xburst/t30/Kconfig"
+source "arch/mips/mach-xburst/t31/Kconfig"
+source "arch/mips/mach-xburst/t32/Kconfig"
+source "arch/mips/mach-xburst/t33/Kconfig"
+source "arch/mips/mach-xburst/t40/Kconfig"
+source "arch/mips/mach-xburst/t41/Kconfig"
+
+config XBURST_MAC_FROM_EFUSE
+	bool "Derive Ethernet MAC address from the SoC eFUSE serial"
+	depends on NET
+	select MISC_INIT_R
+	help
+	  Read the XBurst SoC's per-die eFUSE chip serial and derive a stable,
+	  locally-administered "ethaddr" from it when none is set in the
+	  environment, instead of generating a fresh random MAC every boot.
+
+	  The derivation matches the one the Ingenic Linux userspace uses, so
+	  the bootloader and the running system present the same MAC address.
+	  An unfused part falls back to a random MAC.
+
+config SPL_XBURST1_SFC_NAND_BOOT
+	bool "Boot from SPI NAND on the SFC (T23, T31)"
+	depends on (SOC_T23 || SOC_T31) && SPL && TPL
+	select SPL_NAND_SUPPORT
+	help
+	  Build the boot chain for a board whose boot flash is a SPI NAND:
+	  the boot header tells the ROM so, the TPL fetches the SPL from the
+	  NAND and the SPL loads U-Boot from CONFIG_SYS_NAND_U_BOOT_OFFS
+	  through the generic NAND loader. Bad blocks are skipped.
+
+# The generic definition of this option is only offered with MTD_RAW_NAND.
+config SYS_NAND_U_BOOT_OFFS
+	hex "Location in NAND to read U-Boot from"
+	depends on SPL_XBURST1_SFC_NAND_BOOT
+	default 0x18000
+	help
+	  Offset from the start of the SPI NAND where U-Boot is loaded from.
+
+config XBURST_LZMA
+	bool "Ingenic hardware LZMA decompressor"
+	depends on SOC_T23 && CLK
+	select MISC
+	help
+	  Driver for the SoC's LZMA engine, which unpacks Ingenic's JZLZMA
+	  containers (a bit-packed LZMA variant no software library here
+	  reads). Vendor kernels and root filesystems are shipped in it.
+
+config SPL_XBURST_LZMA
+	bool "Ingenic hardware LZMA decompressor in SPL"
+	depends on XBURST_LZMA && SPL_DM && SPL_CLK
+	select SPL_DRIVERS_MISC
+	select SPL_MISC
+	help
+	  Lets SPL unpack JZLZMA kernels and root filesystems, as falcon mode
+	  for Zeratul needs on the T23.
+
+config XBURST_ZRT
+	bool "Ingenic Zeratul fast-boot tag"
+	depends on SOC_T31 || SOC_T23
+	depends on (DM_SPI_FLASH || MTD_SPI_NAND) && LEGACY_IMAGE_FORMAT
+	select LZO
+	select ZRT_TAG
+	help
+	  Zeratul firmware keeps a "tag" partition after the bootloader that
+	  names the kernel and root filesystem to boot, carries the kernel
+	  command line, and holds the sensor and image-tuning data of the
+	  vendor's fast-boot scheme. Enable this to load what it names: a
+	  legacy uImage kernel and a compressed initramfs that is unpacked by
+	  the loader and handed over as rd_start/rd_size.
+
+config XBURST_ZRT_TAG_OFFSET
+	hex "Flash offset of the Zeratul tag"
+	depends on XBURST_ZRT
+	default 0x100000 if SPL_XBURST1_SFC_NAND_BOOT
+	default 0x40000
+	help
+	  Where the tag partition starts. Vendor firmware has it at 0x40000
+	  on SPI NOR and at 0x100000 on SPI NAND.
+
+config XBURST_ZRT_TAG_ADDR
+	hex "Address the Zeratul tag is read to"
+	depends on XBURST_ZRT
+	default 0x83800000
+	help
+	  The vendor kernel's ISP driver reads the tag from this address.
+
+config XBURST_ZRT_FAST_START
+	bool "Zeratul fast start: sensor and RISC-V firmware"
+	depends on XBURST_ZRT && (SOC_T31 || SOC_T23)
+	depends on CLK && DM_GPIO && DM_I2C
+	select MISC
+	select REGMAP
+	help
+	  Before loading the kernel, power the image sensor, read the light
+	  sensor, set the IR-cut filter and LEDs for day or night, and start
+	  the tag's firmware on the SoC's RISC-V core, so that exposure and
+	  white balance have settled by the time the kernel takes over. A tag
+	  without firmware has the sensor programmed from here instead.
+
+	  The device tree says what the board has: see the binding,
+	  doc/device-tree-bindings/misc/ingenic,zeratul.yaml. The light sensor
+	  needs ADC and the LED's dimming DM_PWM; both are optional.
+
+config SPL_XBURST_ZRT_FAST_START
+	bool "Zeratul fast start in SPL"
+	depends on XBURST_ZRT_FAST_START && SPL_XBURST_ZRT
+	depends on SPL_CLK && SPL_GPIO && SPL_DM_I2C && SPL_PINCTRL
+	select SPL_CRC32
+	select SPL_DRIVERS_MISC
+	select SPL_MISC
+	select SPL_REGMAP
+	default y
+
+config CMD_ZRT
+	bool "zrt command"
+	depends on XBURST_ZRT
+	help
+	  Adds the zrt command, which shows the tag and boots the system it
+	  describes.
+
+config SPL_XBURST_ZRT
+	bool "Boot Zeratul systems straight from SPL"
+	depends on XBURST_ZRT && SPL_OS_BOOT
+	depends on SPL_DM_SPI_FLASH || SPL_XBURST1_SFC_NAND_BOOT
+	select SPL_LZO
+	select SPL_ZRT_TAG
+	help
+	  Falcon mode for Zeratul: SPL loads the tag's kernel and root
+	  filesystem itself and never starts U-Boot, unless that fails or the
+	  system asked for U-Boot through the CPM scratch register.
+
+	  SPL must be linked clear of the kernel's load address and of the
+	  addresses below, which the stock defconfigs are not.
+
+config XBURST_ZRT_RAMDISK_ADDR
+	hex "Address the Zeratul root filesystem is unpacked to"
+	depends on XBURST_ZRT
+	default 0x80600000
+	help
+	  The unpacked archive may grow up to XBURST_ZRT_ROOTFS_STAGE_ADDR.
+
+config XBURST_ZRT_KERNEL_STAGE_ADDR
+	hex "Address the Zeratul kernel uImage is read to"
+	depends on XBURST_ZRT
+	default 0x81800000
+	help
+	  Must be clear of the kernel's own load address range and of the
+	  unpacked root filesystem.
+
+config XBURST_ZRT_ROOTFS_STAGE_ADDR
+	hex "Address the packed Zeratul root filesystem is read to"
+	depends on XBURST_ZRT
+	default 0x82800000
+
+config XBURST2_L2_128K
+	bool "Give the L2 cache 128 KiB of the on-chip SRAM before U-Boot"
+	depends on SOC_T40 || SOC_T41 || SOC_A1
+	default y if SOC_T40 || SOC_T41
+	help
+	  The XBurst2 on-chip SRAM is split between the L2 cache and the
+	  NNA's ORAM. Ingenic's SPL shrinks the L2 to 128 KiB before it
+	  starts U-Boot, and the vendor NNA stack (soc-nna, libvenus)
+	  expects that layout, with the ORAM at 0x12620000. Out of reset
+	  the L2 holds 512 KiB (T40) or 256 KiB (T41), where the NNA
+	  writes into live L2 lines and the kernel crashes or hangs.
+
+	  The SPL writes every cache line back and changes the split
+	  just before it jumps to U-Boot proper.
+
+choice
+	prompt "Board select"
+	default TARGET_ISVP_T31
+
+config TARGET_ISVP_A1
+	bool "Ingenic ISVP-A1 reference board"
+	select SOC_A1
+	help
+	  Ingenic ISVP A1 reference board, DDR3 256 MB, SFC NOR boot.
+
+config TARGET_ISVP_T10
+	bool "Ingenic ISVP-T10 reference board"
+	select SOC_T10
+	help
+	  Ingenic ISVP T10 reference board, DDR2 64 MB, SFC NOR boot.
+
+config TARGET_ISVP_T20
+	bool "Ingenic ISVP-T20 reference board"
+	select SOC_T20
+	help
+	  Ingenic ISVP T20 reference board, DDR2 64 MB, SFC NOR boot.
+
+config TARGET_ISVP_T21
+	bool "Ingenic ISVP-T21 reference board"
+	select SOC_T21
+	help
+	  Ingenic ISVP T21 reference board, DDR2 64 MB, SFC NOR boot.
+
+config TARGET_ISVP_T23
+	bool "Ingenic ISVP-T23 reference board"
+	select SOC_T23
+	help
+	  Ingenic ISVP T23 reference board, DDR2 64 MB, SFC NOR boot.
+
+config TARGET_ISVP_T30
+	bool "Ingenic ISVP-T30 reference board"
+	select SOC_T30
+	help
+	  Ingenic ISVP T30 reference board, DDR2 64 MB, SFC NOR boot.
+
+config TARGET_ISVP_T31
+	bool "Ingenic ISVP-T31 reference board"
+	select SOC_T31
+	help
+	  Ingenic ISVP T31 reference board, DDR2 128 MB, SFC NOR boot.
+
+config TARGET_ISVP_T32
+	bool "Ingenic ISVP-T32 reference board"
+	select SOC_T32
+	help
+	  Ingenic ISVP T32 (PRJ007) reference board, DDR2
+	  M14D5121632A, SFC NOR boot.
+
+config TARGET_ISVP_T33
+	bool "Ingenic ISVP-T33 reference board"
+	select SOC_T33
+	help
+	  Ingenic ISVP T33 (PRJ008) reference board, DDR2
+	  M14D5121632A, SFC NOR boot.
+
+config TARGET_ISVP_T40
+	bool "Ingenic ISVP-T40 reference board"
+	select SOC_T40
+	help
+	  Ingenic ISVP T40 reference board, DDR2 M14D5121632A,
+	  SFC NOR boot.
+
+config TARGET_ISVP_T41
+	bool "Ingenic ISVP-T41 reference board"
+	select SOC_T41
+	help
+	  Ingenic ISVP T41 reference board, DDR3 W631GU6NG 16-bit
+	  128 MiB, SFC NOR boot (MX25L25645G 32 MiB).
+
+endchoice
+
+config T31_RMII_PAD_INIT
+	bool "T31: RMII pad drive tuning in SPL (vendor GMAC path)"
+	depends on SOC_T31
+	help
+	  Program the vendor CONFIG_NET_GMAC pad drive values in the SPL:
+	  controlled 4 mA on the RMII pads (PB6..PB15) for signal
+	  integrity on T31 boards with wired ethernet.
+
+	  Leave disabled on boards without ethernet: PB15/PB16 share
+	  package pins 60/61 with PA25/PA26 (SFC WP#/HOLD#) and are used
+	  as plain GPIOs (IR LEDs, SD power); the weak RMII drive leaves
+	  them unable to hold the shared pad low.
+
+source "board/ingenic/isvp-a1/Kconfig"
+source "board/ingenic/isvp-t10/Kconfig"
+source "board/ingenic/isvp-t20/Kconfig"
+source "board/ingenic/isvp-t21/Kconfig"
+source "board/ingenic/isvp-t23/Kconfig"
+source "board/ingenic/isvp-t30/Kconfig"
+source "board/ingenic/isvp-t31/Kconfig"
+source "board/ingenic/isvp-t32/Kconfig"
+source "board/ingenic/isvp-t33/Kconfig"
+source "board/ingenic/isvp-t40/Kconfig"
+source "board/ingenic/isvp-t41/Kconfig"
+
+endmenu

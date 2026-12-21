@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * Binman image descriptions for the Ingenic ISVP-A1 SFC-NOR and SD-card boot.
+ *
+ * The A1 mask ROM boots from SPI-NOR by reading a headered SPL at
+ * flash offset 0, which then loads U-Boot proper from a fixed offset.
+ * The SFC-NOR boot header is the same format the T31 uses - CRC7 of
+ * the SPL body at byte 9, image length at bytes 12..15 - so the
+ * ingenic-t31-spl binman etype applies unchanged (the vendor
+ * tools/ingenic-tools/spi_checksum.c handles CONFIG_A1 and CONFIG_T31
+ * with one shared SFC code path, SKIP_SIZE 2048).
+ *
+ * 'make' produces:
+ *   u-boot-spl-a1.bin        : SPL with the finalized SFC-NOR boot
+ *                              header, bootable standalone.
+ *   u-boot-with-spl-lzma.bin : headered SPL at offset 0 + LZMA U-Boot
+ *                              at 0x14000 (= CONFIG_SYS_SPI_U_BOOT_OFFS;
+ *                              the DM-in-SPL + SPL_SPI SPL is ~64 KiB,
+ *                              past the 0x10000 boundary) - flash at 0.
+ */
+
+/ {
+	binman: binman {
+		multiple-images;
+	};
+};
+
+&binman {
+#if defined(CONFIG_SPL_MMC)
+	/*
+	 * MSC/SD-card boot image (isvp_a1n_msc0), as on the T40: the SPL
+	 * carries the bootrom's "MSPL" magic from start.S and goes at SD
+	 * sector 34 (0x4400), where the A1 bootrom reads it; U-Boot from
+	 * SYS_MMCSD_RAW_MODE_U_BOOT_SECTOR (0x100 = byte 0x20000).
+	 */
+	mmc {
+		filename = "u-boot-with-spl-mmc-lzma.bin";
+		pad-byte = <0x00>;
+
+		spl {
+			type = "blob";
+			offset = <0x4400>;
+			filename = "spl/u-boot-spl.bin";
+		};
+
+		u-boot {
+			type = "blob";
+			offset = <0x20000>;
+			filename = "u-boot-lzma.img";
+		};
+	};
+#else
+	/*
+	 * Standalone headered SPL: take the freshly built
+	 * spl/u-boot-spl.bin through the SFC-NOR boot-header finalizer.
+	 */
+	u-boot-spl-a1 {
+		filename = "u-boot-spl-a1.bin";
+
+		ingenic-t31-spl {
+			filename = "spl/u-boot-spl.bin";
+		};
+	};
+
+	/*
+	 * Combined SFC-NOR flash image: headered SPL at offset 0, LZMA
+	 * U-Boot at 0x14000 (DM-in-SPL + standard SPL_SPI load makes the
+	 * SPL ~64 KB, past the 0x10000 boundary). Trimmed to the end of the
+	 * last entry; erased flash reads 0xff so the rest of the chip is
+	 * fine to leave alone after flashing at offset 0.
+	 */
+	flash {
+		filename = "u-boot-with-spl-lzma.bin";
+		pad-byte = <0xff>;
+
+		spl {
+			type = "blob";
+			offset = <0x0>;
+			filename = "u-boot-spl-a1.bin";
+		};
+
+		u-boot {
+			type = "blob";
+			offset = <0x14000>;
+			filename = "u-boot-lzma.img";
+		};
+	};
+#endif
+};
+
+/*
+ * SPL phase tags: bootph is U-Boot build-phase control (which nodes
+ * survive fdtgrep into the SPL DTB), not hardware - so it lives in the
+ * U-Boot overlay beside binman, keeping a1-isvp.dtsi a clean hardware
+ * description (mirrors the XBurst1 SoCs).
+ */
+&ddr { bootph-all; };
+&cgu { bootph-all; };
+&pinctrl { bootph-all; };
+&gpa { bootph-all; };
+&gpb { bootph-all; };
+&gpc { bootph-all; };
+&gpd { bootph-all; };
+&gpe { bootph-all; };
+&pins_uart1 { bootph-all; };
+&pins_sfc { bootph-all; };
+&pins_mmc0 { bootph-all; };
+&uart1 { bootph-all; };
+&msc0 { bootph-all; };
+&sfc {
+	bootph-all;
+	flash@0 { bootph-all; };
+};

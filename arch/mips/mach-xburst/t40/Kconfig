@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: GPL-2.0+
+
+if SOC_T40
+
+# The T40 SKU (DDR type/geometry/clocks) is selected at runtime from the
+# devicetree: each leaf .dts sets a per-SKU compatible on &ddr and the
+# drivers/ram/ingenic/ddr_innophy driver carries the setpoints in its
+# of_match .data (same model as T31/T41/A1). No Kconfig variant.
+
+config SPL_T40_USB_BOOT
+	bool "T40 SPL: return to mask ROM for USB boot (dev loop)"
+	depends on SPL
+	help
+	  Build the SPL as a mask-ROM USB-boot stage1: bring up the
+	  PLLs and DDR, then return to the bootrom (jr ra) instead of
+	  loading U-Boot proper from SPI-NOR. The mask ROM then uploads
+	  U-Boot proper over USB. Used by the USB-boot / DFU loader
+	  defconfigs (isvp_t40n_usbboot_defconfig and
+	  isvp_t40xp_usbboot_defconfig).
+
+config SPL_T40_SFC_NAND_BOOT
+	bool "T40 SPL: load U-Boot proper from SPI-NAND via SFC"
+	depends on SPL && !SPL_T40_USB_BOOT
+	help
+	  Build the SPL as a cold-boot stage1 that probes the SPI-NAND
+	  on SFC, reads U-Boot proper out of the NAND at a fixed offset
+	  (T40_NAND_UBOOT_OFFSET, default 128 KiB), and jumps. Used by
+	  the production T40XP SFCNAND defconfig
+	  (isvp_t40xp_sfcnand_defconfig). The driver lives in
+	  arch/mips/mach-xburst/t40/sfc_nand.c.
+
+endif
