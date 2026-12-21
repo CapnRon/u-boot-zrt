@@ -49,6 +49,16 @@
 #define SFC_DMA_MIN_LEN		4096
 
 /*
+ * The console is a polled 115200 UART: each line holds the boot ~4 ms.
+ * Progress lines only with ZRT_SPL_VERBOSE; errors always print.
+ */
+#ifdef ZRT_SPL_VERBOSE
+#define zrt_vprintf(...)	printf(__VA_ARGS__)
+#else
+#define zrt_vprintf(...)	do { } while (0)
+#endif
+
+/*
  * SSI cgu entry from the vendor cgu_clk_sel[] table (clk.c):
  *   [SSI] = {1, CPM_SSICDR, 30, MPLL, {APLL, MPLL, VPLL}, 28, 27, 26}
  * source-mux at bits 31:30 (MPLL = 1), ce = bit 28, busy = bit 27,
@@ -67,7 +77,7 @@
  * faster - safe. SSI source select = MPLL (index 1 of {APLL,MPLL,VPLL}).
  */
 #define T23_MPLL_RATE	1200000000U
-#define T23_SSI_RATE	80000000U
+#define T23_SSI_RATE	100000000U
 
 static u32 cpm_readl(unsigned int off)
 {
@@ -373,10 +383,16 @@ static int sfc_quad_enable(void)
 	int i;
 	int ret;
 
+	/* QE is non-volatile: rewriting it every boot costs ~10 ms and wear */
+	ret = sfc_xfer(CMD_RDSR2, 0, 0, &sr, 1, 0, 0, 0, 1, 0, 0, 0);
+	if (!ret && (sr & 0x02))
+		return 0;
+	sr = 0;
+
 	ret = sfc_xfer(CMD_WREN, 0, 0, NULL, 0, 1, 0, 0, 1, 0, 0, 0);
 	if (ret)
 		return ret;
-	printf("zrt: nor QE: WRSR2=0x02\n");
+	zrt_vprintf("zrt: nor QE: WRSR2=0x02\n");
 	ret = sfc_xfer(CMD_WRSR, 0, 0, &v, 1, 1, 0, 0, 1, 0, 0, 0);
 	if (ret)
 		return ret;
@@ -396,7 +412,7 @@ static int sfc_quad_enable(void)
 	ret = sfc_xfer(CMD_RDSR2, 0, 0, &sr, 1, 0, 0, 0, 1, 0, 0, 0);
 	if (ret)
 		return ret;
-	printf("zrt: nor QE: RDSR2=0x%02x\n", sr & 0xff);
+	zrt_vprintf("zrt: nor QE: RDSR2=0x%02x\n", sr & 0xff);
 	if (!(sr & 0x02))
 		return -EIO;
 
@@ -453,7 +469,7 @@ int t23_spl_nor_quad_read(unsigned int nor_off, void *dst, unsigned int bytes)
 		ret = sfc_read_id(id);
 		if (ret)
 			return ret;
-		printf("zrt: nor id %02x %02x %02x\n", id[0], id[1], id[2]);
+		zrt_vprintf("zrt: nor id %02x %02x %02x\n", id[0], id[1], id[2]);
 		if (id[0] != 0xef || id[1] != 0x40 || id[2] != 0x18)
 			return -ENODEV;
 		ret = sfc_quad_enable();
@@ -471,7 +487,7 @@ int t23_spl_nor_quad_read(unsigned int nor_off, void *dst, unsigned int bytes)
 				return ret;
 			t23_spl_nor_read(nor_off, ref, sizeof(ref));
 		}
-		printf("zrt: ref %08x %08x %08x %08x\n",
+		zrt_vprintf("zrt: ref %08x %08x %08x %08x\n",
 		       ref[0], ref[1], ref[2], ref[3]);
 		if (sfc_words_all_ff(ref, 4)) {
 			printf("zrt: ref still all-ff, aborting tag read\n");
@@ -480,7 +496,7 @@ int t23_spl_nor_quad_read(unsigned int nor_off, void *dst, unsigned int bytes)
 
 		ret = sfc_xfer(CMD_READ, nor_off, 3, tmp, sizeof(tmp), 0,
 			       0, 0, 0, 0, 0, 0);
-		printf("zrt: xfer single ret %d %08x %08x %08x %08x\n",
+		zrt_vprintf("zrt: xfer single ret %d %08x %08x %08x %08x\n",
 		       ret, tmp[0], tmp[1], tmp[2], tmp[3]);
 
 		for (di = 0; di < sizeof(dummies) / sizeof(dummies[0]) && !qvalid; di++) {
@@ -499,7 +515,7 @@ int t23_spl_nor_quad_read(unsigned int nor_off, void *dst, unsigned int bytes)
 								       dummies[di], smp, ts, tsh, thold, ret);
 								continue;
 							}
-							printf("zrt: q d%u s%u t%u h%u H%u %08x %08x %08x %08x\n",
+							zrt_vprintf("zrt: q d%u s%u t%u h%u H%u %08x %08x %08x %08x\n",
 							       dummies[di], smp, ts, tsh, thold,
 							       tmp[0], tmp[1], tmp[2], tmp[3]);
 							if (!memcmp(ref, tmp, sizeof(ref))) {
@@ -519,7 +535,7 @@ int t23_spl_nor_quad_read(unsigned int nor_off, void *dst, unsigned int bytes)
 		}
 		if (!qvalid)
 			return -EIO;
-		printf("zrt: nor quad timing d%u s%u t%u h%u H%u\n",
+		zrt_vprintf("zrt: nor quad timing d%u s%u t%u h%u H%u\n",
 		       qdummy, qsmp, qts, qtsh, qthold);
 	}
 

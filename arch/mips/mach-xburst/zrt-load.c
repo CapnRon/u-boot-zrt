@@ -52,7 +52,7 @@ int zrt_read_tag(struct zrt_tag *tag)
 		ret = zrt_tag_parse(buf, ZRT_TAG_AREA_MAX, tag);
 		if (!ret) {
 			zrt_flash_set_quad(true);
-			printf("zrt: tag read: quad\n");
+			debug("zrt: tag read: quad\n");
 			return 0;
 		}
 	}
