@@ -185,7 +185,7 @@ char *zrt_bootargs(const struct zrt_tag *tag, int slot, size_t packed,
 	char *args;
 	int len;
 
-	args = malloc(strlen(tag->cmdline) + strlen(tag->env) + 192);
+	args = malloc(strlen(tag->cmdline) + strlen(tag->env) + 224);
 	if (!args)
 		return NULL;
 
@@ -202,6 +202,10 @@ char *zrt_bootargs(const struct zrt_tag *tag, int slot, size_t packed,
 	if (IS_ENABLED(CONFIG_SOC_T23))
 		len += sprintf(args + len, " sensor_i2c_error=%d",
 			tag->sensor_i2c_error);
+	if (tag->sensor_us)
+		len += sprintf(args + len, " zrt_sensor_us=%u", tag->sensor_us);
+	else if (zrt_sensor_fail)
+		len += sprintf(args + len, " zrt_sensor_fail=%d", zrt_sensor_fail);
 	len += sprintf(args + len, " zrt_cd=%d tx_isp_t23.fast_start=1", zrt_cd_level());
 
 	return args;

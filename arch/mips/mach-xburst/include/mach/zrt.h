@@ -100,6 +100,9 @@ bool zrt_kernel_is_jzlzma(const struct legacy_img_hdr *hdr);
  * @unpacked: from zrt_load_rootfs()
  * Return: allocated string, NULL when out of memory
  */
+/* where the loader's own sensor programming failed, 0 if it did not */
+extern int zrt_sensor_fail;
+
 char *zrt_bootargs(const struct zrt_tag *tag, int slot, size_t packed,
 		   size_t unpacked);
 

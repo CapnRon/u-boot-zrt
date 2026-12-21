@@ -67,6 +67,8 @@ struct zrt_image {
  * @riscv_fw: -1 when the RISC-V firmware was unusable or not looked at
  * @sensor_setting_fw: 0 when the sensor settings were good, else -1
  * @sensor_i2c_error: -1 when the loader failed to program a sensor
+ * @sensor_us: microseconds the loader took to program the sensors itself; 0 when it
+ *	did not (firmware present, or an I2C error)
  */
 struct zrt_tag {
 	u32 area;
@@ -83,6 +85,7 @@ struct zrt_tag {
 	int riscv_fw;
 	int sensor_setting_fw;
 	int sensor_i2c_error;
+	u32 sensor_us;
 };
 
 /**

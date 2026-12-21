@@ -23,6 +23,7 @@
 #include <mapmem.h>
 #include <pwm.h>
 #include <regmap.h>
+#include <time.h>
 #include <vsprintf.h>
 #include <asm/gpio.h>
 #include <asm/io.h>
@@ -300,31 +301,49 @@ static void zrt_power_seq(const struct zrt_sensor *sensor)
 	mdelay(seq->end_ms);
 }
 
+/* Where the loader's own sensor programming stopped: 1 no bus, 2 no chip,
+ * 1000 * entry + 100 + errno for a failed write; reported in the bootargs */
+int zrt_sensor_fail;
+
 /* Program the sensor from the tag's register list, as the firmware would */
 static int zrt_sensor_program(struct zrt_priv *zrt,
 			      const struct zrt_sensor *sensor)
 {
 	const struct zrt_regval *rv = (const void *)sensor +
 				      zrt->layout->sensor_regs;
+	const struct zrt_regval *first = rv;
 	struct udevice *bus, *chip;
 	struct i2c_msg msg;
+	bool reset;
+	int tries;
 	u8 buf[4];
 	int ret;
 
 	ret = uclass_get_device_by_seq(UCLASS_I2C, zrt_sensor_bus(zrt, sensor),
 				       &bus);
-	if (ret)
+	if (ret) {
+		zrt_sensor_fail = 1;
 		return ret;
+	}
 	ret = i2c_get_chip(bus, sensor->i2c_addr, 0, &chip);
-	if (ret)
+	if (ret) {
+		zrt_sensor_fail = 2;
 		return ret;
+	}
 
 	msg.addr = sensor->i2c_addr;
 	msg.flags = 0;
 	msg.buf = buf;
 
+	/*
+	 * Sensors with 8-bit register addresses mark the delay and the end
+	 * with 0xfe and 0xff, as their kernel drivers' tables do.
+	 */
 	for (; rv->reg != ZRT_REG_END; rv++) {
-		if (rv->reg == ZRT_REG_DELAY) {
+		if (zrt_sensor_reg_width(zrt, sensor) == 1 && rv->reg == 0xff)
+			break;
+		if (rv->reg == ZRT_REG_DELAY ||
+		    (zrt_sensor_reg_width(zrt, sensor) == 1 && rv->reg == 0xfe)) {
 			mdelay(rv->val);
 			continue;
 		}
@@ -336,9 +355,26 @@ static int zrt_sensor_program(struct zrt_priv *zrt,
 		buf[msg.len++] = rv->val;
 		if (zrt_sensor_val_width(zrt, sensor) == 2)
 			buf[msg.len++] = rv->val >> 8;
-		ret = dm_i2c_xfer(chip, &msg, 1);
-		if (ret)
+		/*
+		 * A write the list follows with a delay is a reset (os02g10:
+		 * 0x20): the sensor may drop the bus as it takes it, and
+		 * writing it again would only reset it again. Send it once.
+		 */
+		reset = rv[1].reg == ZRT_REG_DELAY ||
+			(zrt_sensor_reg_width(zrt, sensor) == 1 &&
+			 rv[1].reg == 0xfe);
+		for (tries = 0; tries < (reset ? 1 : 10); tries++) {
+			ret = dm_i2c_xfer(chip, &msg, 1);
+			if (!ret)
+				break;
+			udelay(500);
+		}
+		if (ret && reset)
+			ret = 0;
+		if (ret) {
+			zrt_sensor_fail = 1000 * (int)(rv - first) + 100 + min(-ret, 99);
 			return ret;
+		}
 	}
 
 	return 0;
@@ -352,6 +388,9 @@ static void zrt_sensor_power(struct zrt_priv *zrt, const struct zrt_tag *tag)
 
 	if (sensor->mclk)
 		clk_set_rate(&zrt->mclk, sensor->mclk);
+	/* the sensor's I2C does not answer without its clock */
+	if (zrt->mclk.dev)
+		clk_enable(&zrt->mclk);
 
 	/* The tag's own power-up sequence wins over the board's fixed pins */
 	if (zrt->layout->power_seq) {
@@ -784,12 +823,17 @@ int zrt_fast_start(struct zrt_tag *tag)
 	 * here. One that does not answer does not keep the others off.
 	 */
 	if (!zrt_fw_present(zrt, fw)) {
+		ulong t0 = timer_get_us();
+
 		tag->riscv_fw = 0;
 		tag->sensor_i2c_error = 0;
 		for (i = 0; i < tag->sensors; i++) {
 			if (zrt_sensor_program(zrt, tag->sensor[i]))
 				tag->sensor_i2c_error = -1;
 		}
+		/* tells the kernel the sensor is set up and streaming */
+		if (!tag->sensor_i2c_error)
+			tag->sensor_us = max_t(ulong, timer_get_us() - t0, 1);
 
 		return tag->sensor_i2c_error;
 	}
