@@ -51,7 +51,7 @@
  * faster - safe. SSI source select = MPLL (index 1 of {APLL,MPLL,VPLL}).
  */
 #define T23_MPLL_RATE	1200000000U
-#define T23_SSI_RATE	40000000U
+#define T23_SSI_RATE	80000000U
 
 static u32 cpm_readl(unsigned int off)
 {
